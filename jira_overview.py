@@ -57,7 +57,7 @@ def startable(t, prs, e):
     f = t['fields']; key = t['key']
     return (bool(J.get('agents')) and bool(repo_of(key)) and not prs and not running(e) and not e.get('url') and key not in J.get('skip', [])
             and f['status']['name'] not in J.get('skip_statuses', []) and f['issuetype']['name'] not in J.get('skip_types', ['Epic'])
-            and len(e.get('starts', [])) < J.get('max_tries', 3) and (e.get('updated') != f['updated'] or 0 < e.get('failed', 0) < time.time() - 3600))
+            and len(e.get('starts', [])) < J.get('max_tries', 3) and (e.get('updated') != f['updated'] or bool(e.get('pid')) or 0 < e.get('failed', 0) < time.time() - 3600))
 
 def row(t, prs, e, pr_rows):
     f = t['fields']; key = t['key']; pr = prs[0] if prs else None

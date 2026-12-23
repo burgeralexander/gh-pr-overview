@@ -56,6 +56,11 @@ def alive(pid):
 def running(e):  # after a restart the number can belong to another program, and no run takes six hours
     return bool(e.get('pid')) and time.time() - e['starts'][-1] < 6 * 3600 and alive(e['pid'])
 
+def unkilled(e):
+    """A finished run clears its number. One that is gone with its number still there was killed, by a restart for example: its problems count as new."""
+    if not e.get('pid') or running(e): return e
+    return {**e, 'pid': None, 'seen': [k for k in e['seen'] if k not in e.get('new', [])]}
+
 def start(prs):
     if not A.get('repos'): return
     state = update(STATE, lambda s: s)
@@ -66,6 +71,7 @@ def start(prs):
         key = p['url']; e = state.get(key); standing, said = problems(p)
         if e is None:  # comments from before auto-fix saw this PR are not new; what is broken now still counts
             e = {'seen': list(said), 'starts': []}
+        e = unkilled(e)
         new = {k: v for k, v in {**standing, **said}.items() if k not in e['seen']}
         recent = [t for t in e['starts'] if time.time() - t < 86400]
         busy = running(e) or o.working(p['repository']['name'], p['number'], p['headRefOid'])
@@ -76,7 +82,7 @@ def start(prs):
             with open(os.path.join(LOGS, f"{p['repository']['name']}-{p['number']}.log"), 'a') as log:
                 pid = subprocess.Popen([sys.executable, os.path.abspath(__file__), key, what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True).pid
             e = {'seen': e['seen'] + list(new), 'starts': recent + [time.time()], 'pid': pid, 'new': list(new)}
-        update(STATE, lambda s, key=key, e=e: {**s, key: e})
+        if e != state.get(key): update(STATE, lambda s, key=key, e=e: {**s, key: e})
 
 def mark(repo, n, sha, what, done=False):
     update(o.WORK, lambda w: {**w, f'{repo}#{n}': {'sha': sha, 't': time.time(), 'what': what, 'done': done}})
@@ -149,7 +155,7 @@ def read(box, f):
     with open(path, encoding='utf-8') as h: return h.read().strip()
 
 def review(target, old, new, tree, box, about, extra, note=''):
-    if not passed(agent(REVIEW.format(target=target, old=old, box=box, about=about, extra=extra), tree, box, 30)): raise RuntimeError('the review before the push found a problem, nothing was published. ' + note)
+    if not passed(agent(REVIEW.format(target=target, old=old, box=box, about=about, extra=extra), tree, box, A.get('minutes', 90))): raise RuntimeError('the review before the push found a problem, nothing was published. ' + note)
     if sh('git', 'rev-parse', 'HEAD', cwd=tree).strip() != new: raise RuntimeError('the review changed the commits, nothing was published')
 
 def checkout(owner, repo, tree, ref, branches):
@@ -214,7 +220,7 @@ def work(url, what):
         def again(s): e = s.get(url, {}); return {**s, url: {**e, 'seen': [k for k in e.get('seen', []) if k not in e.get('new', [])]}}
         update(STATE, again)  # still unsolved: the next free agent tries again, up to max_per_day
     finally:
-        mark(repo, n, old, note, done=True)
+        mark(repo, n, old, note, done=True); update(STATE, lambda s: {**s, url: {**s.get(url, {}), 'pid': None}})
         if os.path.isdir(clone): sh('git', 'worktree', 'remove', '--force', tree, cwd=clone, ok=True)
 
 if __name__ == '__main__': work(sys.argv[1], sys.argv[2])

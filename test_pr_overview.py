@@ -60,6 +60,13 @@ class Test(unittest.TestCase):
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'))))[0]), 1)
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'), run('u', None))))[0]), 0)
 
+    def test_a_killed_run_is_tried_again(self):
+        import autofix as a, jira_overview as j
+        e = {'seen': ['old', 'x'], 'new': ['x'], 'starts': [1]}
+        self.assertEqual(a.unkilled({**e, 'pid': os.getpid()})['seen'], ['old'])  # the run is long gone
+        for same in ({**e, 'pid': None}, {**e, 'pid': os.getpid(), 'starts': [time.time()]}): self.assertIs(a.unkilled(same), same)
+        self.assertEqual([j.startable(ticket(), [], {'updated': '2026-01-01', 'starts': [1], 'pid': p}) for p in (os.getpid(), None)], [True, False])
+
     def test_agents_cannot_see_logins(self):
         import autofix as a, connect, shutil
         from unittest import mock
