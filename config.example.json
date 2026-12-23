@@ -57,5 +57,41 @@
       "*": "Follow CONTRIBUTING.md.",
       "monorepo": "Never change database migrations."
     }
+  },
+  "jira": {
+    "agents": true,
+    "repos": {
+      "WEB": "my-company/website",
+      "WEB-7": "my-company/monorepo"
+    },
+    "base": {
+      "my-company/website": "develop"
+    },
+    "jql": "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC",
+    "skip": [
+      "WEB-9"
+    ],
+    "skip_statuses": [
+      "Blocked"
+    ],
+    "skip_types": [
+      "Epic"
+    ],
+    "draft": true,
+    "max_parallel": 1,
+    "max_per_day": 5,
+    "max_tries": 3,
+    "minutes": 120
+  },
+  "slack": {
+    "channel": "C0123456789",
+    "people": {
+      "Hubert": "U0123456789"
+    },
+    "message": "Ready for review:",
+    "days": 14,
+    "hide_from": [
+      "calendar"
+    ]
   }
 }

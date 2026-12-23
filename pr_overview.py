@@ -18,7 +18,7 @@ K = C.get('split_repo'); NAMES = C.get('names', {}); AREAS = C.get('areas', {});
 FOLDERS = C.get('folders', {}); REPOS = C.get('repo_reviewers', {}); ASSIGN = C.get('assign', {}); NOTES = C.get('notes', {}); ALIAS = C.get('copy_as', {})
 SUGGEST = C.get('suggest_by', ['requested', 'folders', 'last_touched', 'repo', 'reviewed'])
 KEYS = {'output', 'names', 'review_bots', 'suggest_by', 'folders', 'repo_reviewers', 'assign', 'split_repo', 'areas', 'default_area', 'copy_as', 'notes',
-        'hide_repos', 'copy_message', 'waiting_days', 'merged_filter', 'auto_fix'}
+        'hide_repos', 'copy_message', 'waiting_days', 'merged_filter', 'auto_fix', 'jira', 'slack'}
 if set(C) - KEYS: sys.exit(f'{CFG}: unknown setting {", ".join(sorted(set(C) - KEYS))}')
 if set(SUGGEST) - {'requested', 'folders', 'last_touched', 'repo', 'reviewed'}: sys.exit(f'{CFG}: unknown word in suggest_by')
 # PRs somebody is fixing right now: {"repo#n": {"sha": head when the work began, "t": unix time, "what": text}}.
@@ -171,10 +171,12 @@ def tr(r):
     if r['days'] >= C.get('waiting_days', 7): ask += f'<small class="old">No review for {r["days"]} days</small>'
     return (f'<tr data-b="{r["b"]}" data-nh="{int(not r["seen"])}"><td>{chip("b-"+r["b"], LABEL[r["b"]])}</td><td><a href="{e(r["u"])}"><b>{r["n"]}</b> {e(r["t"])}</a><small>{e(r["u"])}</small></td>'
             f'<td>{h}{ask}</td><td>{bt}</td><td>{chip(*r["ci"])}{chip("red","Conflict") if r["conf"] else ""}</td><td>{e(r["note"])}</td></tr>')
+def table(title, sub, head, trs):
+    trs = ''.join(trs)
+    return f'<section><h2>{e(title)} <span>{e(sub)}</span></h2><div class="w"><table><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table></div></section>' if trs else ''
 def section(title, sub, rs):
-    if not rs: return ''
     o = {'all': 0, 'work': 1, 'fix': 2, 'wait': 3, 'draft': 4}; rs = sorted(rs, key=lambda r: (o[r['b']], r['n']))
-    return f'<section><h2>{e(title)} <span>{e(sub)}</span></h2><div class="w"><table><thead><tr><th>Status<th>Pull request<th>Human<th>Bot<th>CI<th>What is next</tr></thead><tbody>{"".join(map(tr, rs))}</tbody></table></div></section>'
+    return table(title, sub, '<th>Status<th>Pull request<th>Human<th>Bot<th>CI<th>What is next', map(tr, rs))
 def card(who, sub, rs):
     rs = sorted(rs, key=lambda r: (r['repo'] != K, r['repo'], r['n'])); msg = C.get('copy_message', '{links}').replace('{name}', who)
     ready = [r['u'] for r in rs if not r['draft']]; dr = [r['u'] for r in rs if r['draft']]
@@ -187,15 +189,16 @@ CSS = ''':root{color-scheme:light dark;--bg:#f5f7f8;--p:#fff;--ink:#17242b;--mut
 .bar{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;flex-wrap:wrap;gap:8px;padding:18px 0 14px}button,input[type=search]{font:inherit;color:inherit;background:var(--p);border:1px solid var(--ln);border-radius:8px;padding:7px 13px}button{cursor:pointer}button[aria-pressed=true],.copy{background:var(--ac);border-color:var(--ac);color:var(--bg)}input[type=search]{flex:1;min-width:180px}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 section{margin-top:26px}h2{font-size:19px;margin:0 0 9px}h2 span,h3 span{font-weight:400;color:var(--mut);font-size:15px;margin-left:6px}.w{overflow-x:auto;background:var(--p);border:1px solid var(--ln);border-radius:10px}table{width:100%;min-width:1060px;border-collapse:collapse;table-layout:fixed}th{text-align:left;font-size:13px;font-weight:600;color:var(--mut);padding:9px 12px;border-bottom:1px solid var(--ln)}td{padding:11px 12px;vertical-align:top;border-top:1px solid var(--ln);overflow-wrap:anywhere}tbody tr:first-child td{border-top:0}
 th:nth-child(1){width:150px}th:nth-child(3){width:150px}th:nth-child(4){width:105px}th:nth-child(5){width:185px}th:nth-child(6){width:260px}a{color:var(--ink);text-decoration:none}a b{color:var(--ac);margin-right:4px}a:hover{text-decoration:underline}small{display:block;color:var(--mut);font-size:12.5px;margin-top:3px}
-.c{display:inline-block;font-size:13px;line-height:1.35;padding:3px 8px;border-radius:6px;background:var(--nb);color:var(--mut);margin:0 4px 4px 0}.ok,.b-all{background:var(--okb);color:var(--ok)}.red,.b-fix{background:var(--rdb);color:var(--rd)}.b-work{background:var(--ac);color:var(--bg)}.run,.held,.b-wait{background:var(--amb);color:var(--am)}[hidden]{display:none!important}
+.c{display:inline-block;font-size:13px;line-height:1.35;padding:3px 8px;border-radius:6px;background:var(--nb);color:var(--mut);margin:0 4px 4px 0}.ok,.b-all{background:var(--okb);color:var(--ok)}.red,.b-fix{background:var(--rdb);color:var(--rd)}.b-work{background:var(--ac);color:var(--bg)}.run,.held,.b-wait{background:var(--amb);color:var(--am)}[hidden]{display:none!important}.b-ask,.b-open{background:var(--rdb);color:var(--rd)}
+nav{display:flex;gap:6px;margin-bottom:22px}nav a{padding:6px 14px;border-radius:8px;border:1px solid var(--ln);background:var(--p)}nav a[aria-current]{background:var(--ac);border-color:var(--ac);color:var(--bg)}ol{margin:0;padding-left:20px}ol a{text-decoration:underline}.dn{display:block;font-size:13px;padding:2px 9px;margin-top:4px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));gap:14px;margin-top:12px}.card{background:var(--p);border:1px solid var(--ln);border-radius:10px;padding:14px;min-width:0}h3{font-size:16px;margin:0 0 8px}textarea{width:100%;resize:vertical;font:12.5px/1.6 ui-monospace,monospace;color:inherit;background:var(--bg);border:1px solid var(--ln);border-radius:6px;padding:8px;white-space:pre;overflow:auto}.cf{display:flex;align-items:center;gap:10px;margin-top:8px}.k{color:var(--mut)}label{display:inline-flex;gap:7px;align-items:center;margin-top:8px}@media(max-width:620px){.cards{grid-template-columns:1fr}}@media print{.bar{display:none}}'''
 JS = '''const $=(s,r=document)=>[...r.querySelectorAll(s)],q=$("input[type=search]")[0],dr=$("#dr")[0];
 let st={f:"",q:"",d:false};try{st={...st,...JSON.parse(decodeURIComponent(location.hash.slice(1)))}}catch(e){}
 function save(){history.replaceState(null,"","#"+encodeURIComponent(JSON.stringify(st)))}
 function go(){const s=st.q.toLowerCase();$("section:not(.m)").forEach(x=>{let k=0;$("tbody tr",x).forEach(r=>{const v=(!st.f||(st.f=="nh"?r.dataset.nh=="1":r.dataset.b==st.f))&&(x.querySelector("h2").textContent+r.textContent).toLowerCase().includes(s);r.hidden=!v;k+=v});x.hidden=!k});
-$("[data-f]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.f==st.f));
+$("[data-f]").forEach(b=>{const f=b.dataset.f;b.setAttribute("aria-pressed",f==st.f);$("b",b)[0].textContent=$("tr[data-b]").filter(r=>!f||(f=="nh"?r.dataset.nh=="1":r.dataset.b==f)).length});
 $(".card").forEach(c=>{const l=[c.dataset.r,st.d?c.dataset.d:""].filter(Boolean).join("\\n");c.querySelector("textarea").value=l?c.dataset.m.replace("{links}",()=>l):"";const n=l?l.split("\\n").length:0;c.querySelector(".k").textContent=n+(n==1?" PR":" PRs");c.querySelector(".copy").disabled=!n;c.hidden=!n})}
-$("[data-f]").forEach(b=>b.onclick=()=>{st.f=b.dataset.f;save();go()});q.value=st.q;q.oninput=()=>{st.q=q.value;save();go()};dr.checked=st.d;dr.onchange=()=>{st.d=dr.checked;save();go()};
+$("[data-f]").forEach(b=>b.onclick=()=>{st.f=b.dataset.f;save();go()});if(q){q.value=st.q;q.oninput=()=>{st.q=q.value;save();go()}}if(dr){dr.checked=st.d;dr.onchange=()=>{st.d=dr.checked;save();go()}}
 $(".copy").forEach(b=>b.onclick=async()=>{const t=b.closest(".card").querySelector("textarea");let ok=true;try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();ok=document.execCommand("copy")}b.textContent=ok?"Copied":"Press Ctrl+C";setTimeout(()=>b.textContent="Copy links",1500)});
 function age(){const m=Math.floor((Date.now()/1000-TS)/60),a=$("#age")[0];a.textContent=m<1?"just now":m+" min ago";a.className=m>30?"old":"";if(m>30)a.textContent+=", the automatic update is not working"}
 age();setInterval(age,30000);let used=0;['keydown','pointerdown','selectionchange'].forEach(t=>document.addEventListener(t,()=>used=Date.now()));setInterval(()=>{if(Date.now()-used>60000)location.reload()},30000);go();'''
@@ -205,21 +208,32 @@ def merged_box(ms):
     li = ''.join(f'<tr><td>{when(m["mergedAt"]).astimezone():%d %b, %H:%M}</td><td><a href="{e(m["url"])}"><b>{e(m["repository"]["name"])} {m["number"]}</b> {e(m["title"])}</a></td></tr>' for m in ms)
     return f'<section class="m"><h2>Merged <span>last two days, {len(ms)} PRs</span></h2><div class="w"><table><tbody>{li}</tbody></table></div></section>'
 
+PAGES = {'pr': ('PRs', os.path.basename(OUT)), 'jira': ('Jira', 'Jira-Overview.html'), 'slack': ('Slack', 'Slack-Overview.html')}
+def buttons(rows, labels, extra=''):
+    return f'<button data-f="">All <b>{len(rows)}</b></button>{extra}' + ''.join(f'<button data-f="{k}">{v} <b>{sum(r["b"] == k for r in rows)}</b></button>' for k, v in labels.items())
+def page(title, tab, lead, top, btn, hint, body, now, js=''):
+    nav = ''.join(f'<a href="{e(f)}"{" aria-current=page" if k == tab else ""}>{t}</a>' for k, (t, f) in PAGES.items())
+    bar = f'<div class="bar">{btn}<input type="search" placeholder="{e(hint)}" aria-label="Search"></div>' if btn else ''
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title><style>{CSS}</style></head><body><main><nav>{nav}</nav><h1>{e(title)}</h1>'
+            f'<p>{e(lead)} Updated {now:%d %b %Y, %H:%M} (<span id="age"></span>).</p>{top}{bar}{body}</main><script>const TS={int(now.timestamp())};{JS}{js}</script></body></html>')
+def write(tab, doc):
+    path = OUT if tab == 'pr' else os.path.join(os.path.dirname(OUT), PAGES[tab][1])
+    with open(os.open(path + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f: f.write(doc)
+    os.replace(path + '.tmp', path)
+
 def build(rows, now, ms):
-    cnt = {k: sum(r['b'] == k for r in rows) for k in LABEL}; co = [r for r in rows if not r['own']]
+    co = [r for r in rows if not r['own']]
     nh = [r for r in co if not r['seen'] and not r['arch']]; who = lambda r: ALIAS.get(r['who'], r['who'])
     people = list(AREAS) + sorted({who(r) for r in nh} - set(AREAS), key=lambda x: (x == 'No reviewer yet', x.lower()))
     sub = AREAS
     cards = ''.join(card(p, sub.get(p, ''), [r for r in nh if who(r) == p]) for p in people)
-    btn = f'<button data-f="">All <b>{len(rows)}</b></button><button data-f="nh">No human review <b>{sum(not r["seen"] for r in rows)}</b></button>' + ''.join(f'<button data-f="{k}">{v} <b>{cnt[k]}</b></button>' for k, v in LABEL.items())
+    btn = buttons(rows, LABEL, f'<button data-f="nh">No human review <b>{sum(not r["seen"] for r in rows)}</b></button>')
     core = [r for r in co if r['repo'] == K]
     S = [section(a, AREAS[a], [r for r in core if r['who'] == a]) for a in AREAS]
     S += [section(x, '', [r for r in co if r['repo'] == x]) for x in sorted({r['repo'] for r in co} - {K})]
     S += [section(x, 'your own repo', [r for r in rows if r['own'] and r['repo'] == x]) for x in sorted({r['repo'] for r in rows if r['own']})]
-    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open pull requests</title><style>{CSS}</style></head><body><main><h1>Open pull requests</h1>'
-            f'<p>All {len(rows)} of your open PRs. Updated {now:%d %b %Y, %H:%M} (<span id="age"></span>).</p>'
-            f'<div style="margin-top:26px"><h2>Copy for review <span>PRs no person has reviewed yet</span></h2><label><input type="checkbox" id="dr"> Include drafts</label><div class="cards">{cards}</div></div>'
-            f'<div class="bar">{btn}<input type="search" placeholder="Search number, title or person" aria-label="Search"></div>{"".join(S)}{merged_box(ms)}</main><script>const TS={int(now.timestamp())};{JS}</script></body></html>')
+    top = f'<div style="margin-top:26px"><h2>Copy for review <span>PRs no person has reviewed yet</span></h2><label><input type="checkbox" id="dr"> Include drafts</label><div class="cards">{cards}</div></div>'
+    return page('Open pull requests', 'pr', f'All {len(rows)} of your open PRs.', top, btn, 'Search number, title or person', ''.join(S) + merged_box(ms), now)
 
 def markdown(rows, now):
     """The same list for reading on GitHub, which does not show HTML files as pages."""
@@ -251,13 +265,16 @@ def main():
     ms = sorted(gql(MERGED, q=f'is:pr is:merged author:{ME} merged:>={since} ' + C.get('merged_filter', ''))['search']['nodes'], key=lambda m: m['mergedAt'], reverse=True)
     doc = build(rows, now, ms)
     if doc.count('<tr data-b') != len(rows): sys.exit('a PR is missing from the page')
-    with open(OUT + '.tmp', 'w', encoding='utf-8') as f: f.write(doc)
-    os.replace(OUT + '.tmp', OUT)
+    write('pr', doc)
     with open(os.path.join(DATA, 'OVERVIEW.md'), 'w', encoding='utf-8') as f: f.write(markdown(rows, now))
     print(f'{len(rows)} open PRs of {ME} written to {OUT}')
     if '-v' in sys.argv:
         for r in sorted(rows, key=lambda r: (r['who'], r['repo'], r['n'])): print(r['who'], r['repo'], r['n'], 'REVIEWED' if r['seen'] else 'no-review', r['b'], r['ci'][1][:30], sep='|')
-    if '--auto-fix' in sys.argv and C.get('auto_fix', {}).get('repos'):
-        sys.modules['pr_overview'] = sys.modules[__name__]
-        import autofix; autofix.start(prs)
+    sys.modules['pr_overview'] = sys.modules[__name__]
+    import autofix, jira_overview, slack_overview
+    auto = '--auto-fix' in sys.argv; failed = []
+    for name, job in (('fixing agents', lambda: auto and autofix.start(prs)), ('Jira', lambda: jira_overview.run(rows, auto)), ('Slack', lambda: slack_overview.run(rows, auto))):
+        try: job()
+        except (Exception, SystemExit) as x: failed.append(f'{name}: {x}')  # one service being down must not stop the others
+    if failed: sys.exit('\n'.join(failed))
 if __name__ == '__main__': main()

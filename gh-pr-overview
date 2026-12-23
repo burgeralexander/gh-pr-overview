@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gh pr-overview [start|stop|watch|settings]: build the page once, or keep it up to date in the background.
+# gh pr-overview [start|stop|watch|settings|login jira|login slack]: build the pages once, or keep it up to date in the background.
 set -euo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 py=$(command -v python3) || { echo 'Python 3 is missing.' >&2; exit 1; }
@@ -8,6 +8,7 @@ units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 agents=$HOME/Library/LaunchAgents
 case "${1:-}" in
   ''|-v) exec "$py" "$dir/pr_overview.py" "$@" ;;
+  login) exec "$py" "$dir/connect.py" "${2:-}" ;;
   watch) while :; do "$py" "$dir/pr_overview.py" --auto-fix || true; sleep 60; done ;;
   start)
     "$py" "$dir/pr_overview.py"
@@ -59,5 +60,5 @@ P
     if [ -n "${VISUAL:-${EDITOR:-}}" ]; then ${VISUAL:-$EDITOR} "$cfg"
     elif command -v xdg-open >/dev/null; then xdg-open "$cfg"
     else open -t "$cfg"; fi ;;
-  *) echo 'Usage: gh pr-overview [start|stop|watch|settings]' >&2; exit 2 ;;
+  *) echo 'Usage: gh pr-overview [start|stop|watch|settings|login jira|login slack]' >&2; exit 2 ;;
 esac

@@ -60,8 +60,105 @@ class Test(unittest.TestCase):
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'))))[0]), 1)
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'), run('u', None))))[0]), 0)
 
+    def test_agents_cannot_see_logins(self):
+        import autofix as a, connect, shutil
+        from unittest import mock
+        if not shutil.which('bwrap'): self.skipTest('no bwrap')
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(o, 'CFG', d + '/c.json'), mock.patch.object(connect, 'SECRETS', d + '/secrets.json'), mock.patch('builtins.print'):
+            connect.save('jira', {'token': 'x'}); self.assertEqual(os.stat(d + '/secrets.json').st_mode & 0o777, 0o600)
+            with mock.patch.dict(a.A, command=['ls', '-A', d, os.path.expanduser('~/.ssh')]): out = a.agent('', '/', '/', 1)
+            self.assertNotIn('secrets', out); self.assertNotIn('id_', out); self.assertNotIn('known_hosts', out)
+
     def test_review_must_end_with_pass(self):
         import autofix as a
         self.assertEqual([a.passed(x) for x in ('ok\nPASS', '**PASS**\n', 'PASS\nbut no', 'FAIL', '', 'It would PASS')], [True, True, False, False, False, False])
+
+def ticket(key='WEB-1', status='To Do', kind='Task', updated='2026-01-01'):
+    return {'key': key, 'fields': {'summary': 'Add <b>', 'status': {'name': status}, 'issuetype': {'name': kind}, 'updated': updated, 'project': {'name': 'Web'}, 'priority': None}}
+
+class Jira(unittest.TestCase):
+    def test_only_open_tickets_without_a_pr_start(self):
+        import jira_overview as j
+        go = lambda t, prs=(), e=None: j.startable(t, prs, e or {})
+        self.assertTrue(go(ticket()))
+        no = [go(ticket(status='Blocked')), go(ticket(kind='Epic')), go(ticket('WEB-9')), go(ticket('OPS-1')), go(ticket(), [1]), go(ticket(), e={'updated': '2026-01-01', 'starts': [1]}),
+              go(ticket(updated='2'), e={'updated': '1', 'starts': [1, 1, 1]}), go(ticket(), e={'pid': os.getpid(), 'starts': [time.time()]})]
+        self.assertEqual(no, [False] * len(no))
+        self.assertTrue(go(ticket(), e={'pid': os.getpid(), 'starts': [1], 'updated': '0'}))  # the number of a long gone run
+        self.assertEqual([go(ticket(), e={'updated': '2026-01-01', 'starts': [1], 'failed': time.time() - x}) for x in (60, 4000)], [False, True])
+        self.assertTrue(go(ticket(updated='2'), e={'updated': '1', 'starts': [1], 'ask': 'which colour?'}))  # answered in Jira
+        self.assertEqual([j.repo_of('WEB-7'), j.repo_of('WEB-8')], ['my-company/monorepo', 'my-company/website'])
+
+    def test_key_in_title_or_branch(self):
+        import jira_overview as j
+        hit = lambda t, b='x': j.names('WEB-1', {'title': t, 'headRefName': b})
+        self.assertEqual([hit('fix [WEB-1]'), hit('x', 'feat/WEB-1_Add'), hit('fix WEB-12'), hit('fix XWEB-1')], [True, True, False, False])
+
+    def test_a_ticket_becomes_a_pr(self):
+        import autofix as a, connect, jira_overview as j, subprocess
+        from unittest import mock
+        git = lambda *x, cwd: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        def run_with(answer, verdict='PASS'):
+            with tempfile.TemporaryDirectory() as d:
+                clone = os.path.join(d, 'clones', 'my-company', 'website'); os.makedirs(clone); origin = os.path.join(d, 'o.git')
+                git('init', '-q', '--bare', origin, cwd=d); git('init', '-q', '-b', 'develop', cwd=clone); git('commit', '-q', '--allow-empty', '-m', 'a', cwd=clone)
+                git('remote', 'add', 'origin', origin, cwd=clone); git('push', '-q', 'origin', 'develop', cwd=clone); made = []; real = a.sh
+                def sh(*x, **k):
+                    if x[0] != 'gh': return real(*x, **k)
+                    made.append(x); return 'https://github.com/my-company/website/pull/5\n'
+                def agent(prompt, tree, box, minutes):
+                    if prompt.startswith('Review'): return verdict
+                    self.assertIn('please add it', a.read(box, 'ticket.md'))
+                    for f, t in answer.items():
+                        with open(os.path.join(box, f), 'w') as h: h.write(t)
+                    if 'title.txt' in answer: git('commit', '-q', '--allow-empty', '-m', 'b', cwd=tree)
+                f = {'summary': 'Add it', 'description': 'please add it', 'issuetype': {'name': 'Task'}, 'comment': {'comments': []}}
+                with mock.patch.multiple(o, DATA=d, gh=lambda *x: 'me'), mock.patch.multiple(a, sh=sh, agent=agent), mock.patch.multiple(j, STATE=d + '/s', PRS=d + '/p', branches=lambda *x: []), mock.patch.object(connect, 'jira', lambda *x, **k: {'fields': f}), mock.patch('builtins.print'):
+                    j.work('WEB-1'); e = a.update(j.STATE, lambda s: s)['WEB-1']
+                return e, made, git('branch', '--format=%(refname:short)', cwd=origin).split()
+        done = {'title.txt': 'feat: add it', 'reply.md': 'Added.'}
+        e, made, branches = run_with(done)
+        self.assertEqual((e['url'][-1], e['ask'], branches), ('5', '', ['develop', 'feat/WEB-1_Add_it']))
+        self.assertIn('--draft', made[0]); self.assertIn('feat: add it [WEB-1]', made[0])
+        e, made, branches = run_with(done, 'FAIL')
+        self.assertIn('review', e['ask']); self.assertEqual((made, branches), ([], ['develop']))
+        e, made, branches = run_with({'question.md': 'Which colour?'})
+        self.assertEqual((e['ask'], made, branches), ('Which colour?', [], ['develop']))
+
+class Slack(unittest.TestCase):
+    def m(self, ts, user, ch='D1', thread=None, text='hi'):
+        return {'ts': str(ts), 'user': user, 'username': (user or 'app').lower(), 'text': text, 'permalink': 'https://x/p' + (f'?thread_ts={thread}' if thread else ''),
+                'channel': {'id': ch, 'name': 'dev', 'is_im': ch[0] == 'D'}}
+
+    def test_state(self):
+        import slack_overview as s
+        got = lambda inc, mine=(): [(r['b'], r['where'], r['note']) for r in s.rows_of('ME', inc, list(mine))]
+        self.assertEqual(got([self.m(1, 'A'), self.m(2, 'A')]), [('open', 'Private chat', '2 messages since your last answer.')])
+        self.assertEqual(got([self.m(1, 'A'), self.m(3, 'A')], [self.m(2, 'ME')])[0][2], 'Waiting for your answer.')
+        self.assertEqual(got([self.m(1, 'A')], [self.m(2, 'ME')])[0][0], 'ok')
+        self.assertEqual(got([self.m(1, 'A', 'C1')], [self.m(2, 'ME', 'C1', thread=1)])[0][0], 'ok')
+        self.assertEqual(got([self.m(1, 'A', 'C1')], [self.m(2, 'ME', 'C1')])[0], ('open', '#dev', 'You wrote in the channel later, not in the thread.'))
+        self.assertEqual([got([self.m(1, None)])[0][0], got([self.m(1, 'CALENDAR')]), got([self.m(1, 'ME')])], ['app', [], []])
+
+    def test_text(self):
+        import slack_overview as s
+        self.assertEqual(s.clean('<@U1> <@U2|bo> <https://x|site> <!here> a &lt;b&gt;', {'U1': 'ann'}), '@ann @bo site !here a <b>')
+        r = s.rows_of('ME', [self.m(1, 'A', text='<script>x</script> &lt;img&gt;')], [])
+        self.assertNotIn('<img', s.build(r, True, o.datetime.datetime.now()))
+
+    def test_each_pr_is_posted_once(self):
+        import slack_overview as s
+        r = dict(u='https://x/1', repo='web', n=1, t='a <!channel>', b='wait', ci=('ok', ''), own=False, arch=False, seen=False, hcr=[], who='Hubert')
+        self.assertEqual([len(s.to_post([{**r, **x}], p)) for x, p in (({}, {}), ({}, {r['u']: 1}), ({'b': 'draft'}, {}), ({'seen': True}, {}), ({'ci': ('run', '')}, {}))], [1, 0, 0, 0, 0])
+        t = s.message([r]); self.assertIn('<@U0123456789>', t); self.assertNotIn('<!channel>', t)
+
+    def test_a_refused_post_is_tried_again_an_unclear_one_is_not(self):
+        import connect, slack_overview as s
+        from unittest import mock
+        r = dict(u='https://x/1', repo='web', n=1, t='a', b='wait', ci=('ok', ''), own=False, arch=False, seen=False, hcr=[], who='Hubert')
+        for err, left in ((connect.Refused, 0), (RuntimeError, 1)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(s, 'POSTED', d + '/p'), mock.patch.object(o, 'DATA', d), mock.patch.object(connect, 'slack', side_effect=err('no')):
+                with self.assertRaises(err): s.post([r])
+                self.assertEqual(len(s.a.update(s.POSTED, lambda x: x)), left)
 
 if __name__ == '__main__': unittest.main()

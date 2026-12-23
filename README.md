@@ -2,7 +2,9 @@
 
 One page with all your open pull requests, across every repo: who reviewed them, bot approval, CI, merge conflicts and what is next. It also has a box per reviewer with the links nobody has reviewed yet, ready to copy.
 
-It works for whoever is logged in to the GitHub command line tool. Everything runs on your computer, and the page stays there. If you want, it also starts an agent for every failed check, conflict or new review comment.
+Two more pages are one click away: **Jira** (your open tickets, their state and their pull requests) and **Slack** (private messages and mentions, and whether you answered).
+
+It works for whoever is logged in to the GitHub command line tool. Everything runs on your computer, and the page stays there. If you want, it also starts an agent for every failed check, conflict or new review comment, and one for every Jira ticket.
 
 ## Install
 
@@ -22,6 +24,8 @@ gh pr-overview start
 | `gh pr-overview stop` | turns the automatic updates off |
 | `gh pr-overview watch` | keeps it up to date while the command runs, for other systems |
 | `gh pr-overview settings` | opens your settings |
+| `gh pr-overview login jira` | connects Jira |
+| `gh pr-overview login slack` | connects Slack |
 | `gh extension upgrade pr-overview` | gets the newest version |
 
 ## Settings (optional)
@@ -65,19 +69,55 @@ Every minute, each new failed commit, merge conflict, open review thread, commen
 2. A second agent reviews the complete diff.
 3. Only if that passes and nobody pushed in the meantime, the change is pushed and a comment is posted **in your name**.
 
-It never merges, approves, force-pushes or resolves threads. Only comments by members and collaborators of the repo and by your `review_bots` count, because a comment becomes part of the agent's task. The agent can still run commands on your computer as you: only list repos whose code you trust.
+It never merges, approves, force-pushes or resolves threads. Only comments by members and collaborators of the repo and by your `review_bots` count, because a comment becomes part of the agent's task. The agent can still run commands on your computer as you, so only list repos whose code you trust. On Linux with [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), it cannot see your GitHub, Jira, Slack, SSH and cloud logins. On macOS nothing hides them.
 
 | Key | Meaning |
 |---|---|
 | `max_parallel`, `max_per_day`, `minutes` | agents at once (2), starts per PR and day (3), time limit (90) |
 | `max_load` | start nothing while the computer is busier than this |
 | `instructions` | extra rules, per repo or for all with `"*"` |
+| `hide_paths` | more files or folders in your home to hide from agents (needs `bwrap`) |
 | `command` | a different agent command that reads its task from standard input |
 
 Logs are in `~/.local/share/gh-pr-overview/logs`.
 
 To show a PR as "Being fixed now", add it to `~/.local/share/gh-pr-overview/working.json`:
 `{"repo#12": {"sha": "<head commit>", "t": <unix time>, "what": "failing test"}}`. It ends with the next push, or after four hours.
+
+## Jira
+
+`gh pr-overview login jira` asks for your Jira Cloud address, email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). Jira is only read, never changed.
+
+```json
+"jira": {"agents": true, "repos": {"WEB": "my-company/website"}}
+```
+
+With `agents` on, every open ticket of yours in these projects that has no pull request yet gets an agent. A PR by anybody counts if the ticket key is in its title or branch name. The agent works as described above: own copy, no GitHub login, a second agent reviews. Comments by service desk customers are left out. Then the branch is pushed and a **draft** PR is opened in your name. If the ticket is unclear or needs a decision, nothing is pushed, the page shows the question, and an agent tries again once the ticket changes. After an error it tries again an hour later. If `auto_fix` covers the repo, these drafts get fixes too.
+
+| Key | Meaning |
+|---|---|
+| `repos` | Jira project, or a single ticket, to repo |
+| `base` | target branch per repo, if not the default branch |
+| `jql` | which tickets the page shows. Default: open tickets assigned to you |
+| `skip`, `skip_statuses`, `skip_types` | tickets no agent should start on. `skip_types` is `["Epic"]` by default |
+| `draft` | `false` opens the PR ready for review |
+| `max_parallel`, `max_per_day`, `max_tries`, `minutes` | agents at once (1), starts per day (5), tries per ticket (3), time limit (120) |
+
+`instructions`, `command` and `max_load` come from `auto_fix`.
+
+## Slack
+
+`gh pr-overview login slack` prints a link that creates a small Slack app of your own with two permissions: `search:read` and `chat:write`. Your workspace may ask an admin to approve it.
+
+A private chat is "Answered" once you wrote after its newest message, a mention once you answered in its thread. "Done" on the page marks a message as dealt with, in this browser only.
+
+```json
+"slack": {"channel": "C0123456789", "people": {"Ann": "U0123456789"}}
+```
+
+With `channel` set, each PR that is green, has no conflict and was never reviewed by a person is posted there once, **in your name**, grouped by suggested reviewer. `people` turns a reviewer's name into a mention. `message` changes the first line, `days` how far back the page looks (14), and `hide_from` leaves out senders.
+
+The logins are in `~/.config/gh-pr-overview/secrets.json`, and the pages contain your messages. Both are readable only by your user.
 
 ## Test
 
