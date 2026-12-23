@@ -1,0 +1,39 @@
+{
+  "output": "~/Desktop/PR-Overview.html",
+  "names": {
+    "octocat": "Mona"
+  },
+  "review_bots": [
+    "our-review-bot"
+  ],
+  "repo_reviewers": {
+    "website": "Mona"
+  },
+  "split_repo": "monorepo",
+  "areas": {
+    "Mona": "frontend",
+    "Hubert": "billing",
+    "Infra": "infrastructure"
+  },
+  "path_rules": [
+    [
+      "Hubert",
+      "billing|invoice"
+    ],
+    [
+      "Mona",
+      "^apps/web/"
+    ]
+  ],
+  "default_area": "Infra",
+  "copy_as": {
+    "Infra": "Hubert"
+  },
+  "assign": {
+    "monorepo#12": "Mona"
+  },
+  "notes": {
+    "monorepo#12": "Merge after 11."
+  },
+  "merged_filter": "org:my-company"
+}

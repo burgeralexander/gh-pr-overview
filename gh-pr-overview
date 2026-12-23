@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# gh pr-overview [start|stop|watch]: build the page once, or keep it up to date in the background.
+set -euo pipefail
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+py=$(command -v python3) || { echo 'Python 3 is missing.' >&2; exit 1; }
+name=gh-pr-overview
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+agents=$HOME/Library/LaunchAgents
+case "${1:-}" in
+  ''|-v) exec "$py" "$dir/pr_overview.py" "$@" ;;
+  watch) while :; do "$py" "$dir/pr_overview.py" || true; sleep 180; done ;;
+  start)
+    "$py" "$dir/pr_overview.py"
+    if [ "$(uname)" = Darwin ]; then
+      mkdir -p "$agents"
+      cat > "$agents/$name.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$name</string>
+<key>ProgramArguments</key><array><string>$py</string><string>$dir/pr_overview.py</string></array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string></dict>
+<key>StartInterval</key><integer>180</integer>
+</dict></plist>
+P
+      launchctl unload "$agents/$name.plist" 2>/dev/null || true
+      launchctl load "$agents/$name.plist"
+    elif command -v systemctl >/dev/null; then
+      mkdir -p "$units"
+      printf '%s\n' '[Unit]' 'Description=Rebuild the PR overview page' '[Service]' 'Type=oneshot' "Environment=\"PATH=$PATH\"" \
+        "ExecStart=\"$py\" \"$dir/pr_overview.py\"" 'TimeoutStartSec=300' 'Nice=15' > "$units/$name.service"
+      printf '%s\n' '[Unit]' 'Description=Rebuild the PR overview page every 3 minutes' '[Timer]' 'OnActiveSec=3min' 'OnUnitActiveSec=3min' \
+        '[Install]' 'WantedBy=timers.target' > "$units/$name.timer"
+      systemctl --user daemon-reload
+      systemctl --user enable --now "$name.timer"
+    else
+      echo 'No systemd or launchd here. Keep this running instead: gh pr-overview watch' >&2; exit 1
+    fi
+    echo 'The page now updates itself every 3 minutes. Stop with: gh pr-overview stop' ;;
+  stop)
+    if [ "$(uname)" = Darwin ]; then
+      launchctl unload "$agents/$name.plist" 2>/dev/null || true
+      rm -f "${agents:?}/${name:?}.plist"
+    else
+      systemctl --user disable --now "$name.timer" || true
+      rm -f "${units:?}/${name:?}.service" "${units:?}/${name:?}.timer"
+      systemctl --user daemon-reload
+    fi
+    echo 'Automatic updates are off. The last page stays where it is.' ;;
+  *) echo 'Usage: gh pr-overview [start|stop|watch]' >&2; exit 2 ;;
+esac
