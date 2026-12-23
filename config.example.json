@@ -7,7 +7,7 @@
     "our-review-bot"
   ],
   "repo_reviewers": {
-    "website": "Mona"
+    "website": "octocat"
   },
   "split_repo": "monorepo",
   "areas": {
@@ -15,25 +15,47 @@
     "Hubert": "billing",
     "Infra": "infrastructure"
   },
-  "path_rules": [
-    [
-      "Hubert",
-      "billing|invoice"
-    ],
-    [
-      "Mona",
-      "^apps/web/"
-    ]
-  ],
   "default_area": "Infra",
   "copy_as": {
     "Infra": "Hubert"
   },
   "assign": {
-    "monorepo#12": "Mona"
+    "monorepo#12": "octocat"
   },
   "notes": {
     "monorepo#12": "Merge after 11."
   },
-  "merged_filter": "org:my-company"
+  "merged_filter": "org:my-company",
+  "suggest_by": [
+    "requested",
+    "folders",
+    "last_touched",
+    "repo",
+    "reviewed"
+  ],
+  "folders": {
+    "monorepo/apps/web": "octocat",
+    "monorepo/*billing*": "Hubert",
+    "website/*.css": "octocat"
+  },
+  "hide_repos": [
+    "my-company/archive-*"
+  ],
+  "copy_message": "Hi {name}, could you review these?\n{links}",
+  "waiting_days": 7,
+  "auto_fix": {
+    "repos": [
+      "my-company/*"
+    ],
+    "skip": [
+      "my-company/infrastructure"
+    ],
+    "max_parallel": 2,
+    "max_per_day": 3,
+    "minutes": 90,
+    "instructions": {
+      "*": "Follow CONTRIBUTING.md.",
+      "monorepo": "Never change database migrations."
+    }
+  }
 }
