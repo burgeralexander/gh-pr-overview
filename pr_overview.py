@@ -34,14 +34,16 @@ def working(repo, n, head):
     w = entry(repo, n, head)
     return w['what'] if w and not w.get('done') and time.time() - w['t'] < 4 * 3600 else None
 MERGED = '''query($q:String!){search(query:$q,type:ISSUE,first:50){nodes{... on PullRequest{number title url mergedAt repository{name}}}}}'''
-QUERY = '''query($q:String!,$c:String){search(query:$q,type:ISSUE,first:15,after:$c){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{
-number title url isDraft mergeable headRefOid baseRefName createdAt repository{name owner{login} isArchived}
+LIST = '''query($q:String!,$c:String){search(query:$q,type:ISSUE,first:100,after:$c){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{
+id updatedAt mergeable headRefOid reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}'''
+QUERY = '''query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{
+id number title url isDraft mergeable headRefOid baseRefName createdAt repository{name owner{login} isArchived}
 reviews(last:100){nodes{id state body authorAssociation author{login __typename}}}
 comments(last:30){nodes{id authorAssociation author{login __typename}}}
 reviewThreads(last:100){nodes{isResolved comments(last:1){nodes{id authorAssociation author{login __typename}}}}} latestReviews(first:50){nodes{state author{login __typename}}}
 latestOpinionatedReviews(first:50){nodes{state commit{oid} author{login __typename}}}
 reviewRequests(first:20){nodes{requestedReviewer{... on User{login}}}} files(first:60){nodes{path additions deletions}}
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state createdAt}}}}}}}}}}}'''
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state createdAt}}}}}}}}}}'''
 MORE = '''query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$c){pageInfo{hasNextPage endCursor}
 nodes{__typename ... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state createdAt}}}}}}}}}}'''
 
@@ -64,15 +66,36 @@ def gql(query, **v):
     return json.loads(gh('api', 'graphql', '-f', 'query=' + query, *a))['data']
 
 def fetch():
-    prs, c = [], None
+    """All open PRs. GitHub allows 5000 points an hour and a full look at 15 PRs costs 16, so only PRs that changed are loaded in full."""
+    seen, c = [], None
     while True:
-        s = gql(QUERY, q=f'is:pr is:open author:{ME} sort:created-desc', c=c)['search']; prs += s['nodes']
+        s = gql(LIST, q=f'is:pr is:open author:{ME} sort:created-desc', c=c)['search']; seen += s['nodes']
         if not s['pageInfo']['hasNextPage']: break
         c = s['pageInfo']['endCursor']
-    if len({p['url'] for p in prs}) != s['issueCount']: sys.exit(f'incomplete: {len(prs)} of {s["issueCount"]}')
+    if len({p['id'] for p in seen}) != s['issueCount']: sys.exit(f'incomplete: {len(seen)} of {s["issueCount"]}')
+    try:
+        with open(CACHE, encoding='utf-8') as f: old = json.load(f)
+    except (OSError, ValueError): old = {}
+    now = time.time(); cache = {p['id']: old[p['id']] for p in seen if p['id'] in old}
+    todo = [p for p in seen if stale(p, cache.get(p['id']), now)]
+    for i in range(0, len(todo), 15):
+        part = {p['id']: p for p in todo[i:i + 15]}
+        got = json.loads(gh('api', 'graphql', '-f', 'query=' + QUERY, *(x for k in part for x in ('-f', f'ids[]={k}'))))['data']['nodes']
+        for p in got: cache[p['id']] = {'was': part[p['id']], 't': now, 'pr': {**p, 'checks': checks(p)}}
+    os.makedirs(DATA, exist_ok=True); tmp = f'{CACHE}.{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f: json.dump(cache, f)
+    os.replace(tmp, CACHE)
+    prs = [cache[p['id']]['pr'] for p in seen]
     return [p for p in prs if not any(fnmatch.fnmatch(p['repository']['owner']['login'] + '/' + p['repository']['name'], g) for g in C.get('hide_repos', []))]
 
+def stale(p, e, now):
+    """Changed, checks running, or ten minutes old: a resolved thread or one more failed check does not show in the short list."""
+    if not e or e['was'] != p or now - e['t'] > 600: return True
+    roll = p['commits']['nodes'] and p['commits']['nodes'][0]['commit']['statusCheckRollup']
+    return p['mergeable'] == 'UNKNOWN' or bool(roll) and roll['state'] in ('PENDING', 'EXPECTED') and now - e['t'] > 150
+
 def checks(p):
+    if 'checks' in p: return p['checks']
     roll = p['commits']['nodes'][0]['commit']['statusCheckRollup'] if p['commits']['nodes'] else None
     if not roll: return []
     ctx = roll['contexts']; out = list(ctx['nodes'])
@@ -113,6 +136,7 @@ def by_folder(repo, files):
     return [nm(max(votes, key=votes.get))] if votes else []
 
 TOUCHED = os.path.join(DATA, 'touched.json')
+CACHE = os.path.join(DATA, 'prs.json')
 def last_touched(p, cache):
     """Who last changed the PR's biggest files on its base branch, you and bots left out. Asked once per commit."""
     key = p['url'] + ' ' + p['headRefOid']

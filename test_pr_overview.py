@@ -60,6 +60,14 @@ class Test(unittest.TestCase):
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'))))[0]), 1)
         self.assertEqual(len(a.problems(pr(commits=checks(run('t', 'FAILURE'), run('u', None))))[0]), 0)
 
+    def test_only_changed_prs_are_loaded_again(self):
+        import pr_overview as o
+        p = lambda state, **k: {'mergeable': 'MERGEABLE', 'updatedAt': '1', 'commits': {'nodes': [{'commit': {'statusCheckRollup': state and {'state': state}}}]}, **k}
+        for want, now, was, t in ((True, p('SUCCESS'), None, 0), (False, p('SUCCESS'), p('SUCCESS'), 900), (False, p(None), p(None), 900), (True, p('SUCCESS', updatedAt='2'), p('SUCCESS'), 900),
+                                  (True, p('FAILURE'), p('SUCCESS'), 900), (True, p('SUCCESS'), p('SUCCESS'), 300), (False, p('PENDING'), p('PENDING'), 900), (True, p('PENDING'), p('PENDING'), 800),
+                                  (True, p('SUCCESS', mergeable='UNKNOWN'), p('SUCCESS', mergeable='UNKNOWN'), 900)):
+            self.assertEqual(o.stale(now, was and {'was': was, 't': t}, 1000), want)
+
     def test_a_killed_run_is_tried_again(self):
         import autofix as a, jira_overview as j
         e = {'seen': ['old', 'x'], 'new': ['x'], 'starts': [1]}
